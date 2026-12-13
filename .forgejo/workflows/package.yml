@@ -1,0 +1,50 @@
+name: package
+
+# Internal publish workflow
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-26.04
+    enable-openid-connect: true
+    steps:
+      - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends debhelper dh-exec dpkg-dev dpkg-checkbuilddeps
+
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(dpkg-parsechangelog -S Version)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but debian/changelog has $version"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          source=$(dpkg-parsechangelog -S Source)
+          version=$(dpkg-parsechangelog -S Version)
+
+          rm -f ../"${source}_${version}"_*
+          dpkg-buildpackage --build=binary --no-sign
+          mkdir -p dist
+          mv ../"${source}_${version}"_*.deb dist/
+          for f in dist/*.deb; do
+            echo "$f"
+            dpkg-deb --info "$f" | sed -n '/^ Package:/,$p'
+            dpkg-deb --contents "$f"
+          done
+
+      - name: Upload to the Debian registry
+        if: startsWith(github.ref, 'refs/tags/v') && vars.PACKAGES_AUDIENCE != ''
+        uses: https://code.pdm.aixn.de/jgraichen/actions/forgejo-debian-upload@4dabb40294fafd69c3d0b84689abc6f89141ba27 # v0.1.0
+        with:
+          audience: ${{ vars.PACKAGES_AUDIENCE }}
